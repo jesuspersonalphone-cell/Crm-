@@ -1,0 +1,6 @@
+{
+  "name": "Aplus Global Outbound | CRM Automation Suite",
+  "description": "Aplus Global Outbound - Accelerated B2B SDR Appointment Setting",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

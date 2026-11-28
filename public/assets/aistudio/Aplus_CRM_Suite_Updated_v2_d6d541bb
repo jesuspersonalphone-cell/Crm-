@@ -1,0 +1,944 @@
+﻿Aplus CRM Suite — Updated Technical Specification & Refactored Codebase (v2)
+Project: Aplus Global Outbound | CRM Automation Suite (aplus-crm-suite)
+Author: Jesus Valenzuela
+Revision Notes: Consolidated and deduplicated from Drive source files (TypeScript.md, Untitled 1 1.md, Zod.md, Zustand.md, Source files.md, and Css and design.md). Standardized camelCase naming across TypeScript and Zod schemas, upgraded ID generation to crypto.randomUUID(), removed escaped Markdown artifacts, and added missing CRUD store actions.
+1. Summary of Architectural Refactors
+Module / File
+	Previous Issue
+	v2 Resolution
+ 
+	src/types/index.ts
+	Legacy SalesInteractionBase used inconsistent casing (typeofservice, Contactrole) and keys with colons/spaces.
+	Normalized into clean camelCase SalesInteractionRecord integrated with core CRM entities.
+	src/lib/schemas.ts
+	pipelineDataSchema used snake_case (deal_id, close_date), conflicting with TypeScript interfaces.
+	Aligned all Zod schemas to camelCase (dealId, closeDate, lastActivityDate) and added validation for sales interactions.
+	src/store/index.ts
+	Lacked delete actions for core entities and update actions for dialer queues; contained duplicate code blocks.
+	Deduplicated store definition and added deleteAccount, deleteContact, deleteOpportunity, and updateDialerQueue.
+	src/lib/utils.ts
+	generateId() used non-cryptographic Math.random().
+	Replaced with crypto.randomUUID() with a safe fallback for older environments.
+	2. Entry Point & Public Assets
+index.html
+<!doctype html>
+<html lang="en">
+ <head>
+   <meta charset="UTF-8" />
+   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+   <meta name="description" content="Aplus Global Outbound - Accelerated B2B SDR Appointment Setting" />
+   <title>Aplus Global Outbound | CRM Automation Suite</title>
+ </head>
+ <body>
+   <div id="root"></div>
+   <script type="module" src="/src/main.tsx"></script>
+ </body>
+</html>
+public/favicon.svg
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+ <rect width="100" height="100" rx="16" fill="#0f172a" />
+ <text x="50" y="66" font-family="Arial, sans-serif" font-weight="bold" font-size="48" fill="#3b82f6" text-anchor="middle">A+</text>
+</svg>
+3. Unified TypeScript Definitions (src/types/index.ts)
+Combines normalized CRM entity models with the refactored outbound sales interaction schema.
+// Core Entity Types
+export interface Account {
+ id: string;
+ organizationId: string;
+ companyName: string;
+ industry?: string;
+ companySize?: string;
+ headcount?: number | null;
+ location?: string | null;
+ overview?: string;
+ createdAt: string;
+ updatedAt: string;
+}
+
+export interface Contact {
+ id: string;
+ accountId: string;
+ name: string;
+ title?: string;
+ role?: string;
+ isOwner?: boolean | null;
+ relationship?: string;
+ phone?: string;
+ email?: string;
+ doNotCall: boolean;
+ consentStatus?: string;
+ notes?: string;
+ createdAt: string;
+ updatedAt: string;
+}
+
+export interface Opportunity {
+ id: string;
+ accountId: string;
+ owner?: string;
+ name: string;
+ stage: string;
+ value: number;
+ closeDate?: string;
+ forecastCategory?: string;
+ lastActivityDate?: string;
+ movement?: string;
+ riskReason?: string;
+ createdAt: string;
+ updatedAt: string;
+}
+
+export interface Activity {
+ id: string;
+ accountId?: string;
+ opportunityId?: string;
+ type: string;
+ date: string;
+ owner: string;
+ notes?: string;
+ outcome?: string;
+ createdAt: string;
+}
+
+export interface Meeting {
+ id: string;
+ accountId?: string;
+ opportunityId?: string;
+ date: string;
+ rep: string;
+ transcript?: string;
+ summary?: MeetingSummary;
+ createdAt: string;
+}
+
+export interface MeetingSummary {
+ bullets: string[];
+ rise: {
+   rapport: string | null;
+   identify: string | null;
+   solidify: string | null;
+   evaluate: string | null;
+ };
+ nextSteps: NextStep[];
+ objections: string[];
+ decisions: string[];
+ commitments: {
+   customer: Commitment[];
+   rep: Commitment[];
+ };
+}
+
+export interface NextStep {
+ action: string;
+ owner: string;
+ dueDate: string | null;
+}
+
+export interface Commitment {
+ description: string;
+ owner: string;
+ dueDate: string | null;
+ status: string;
+}
+
+export interface Call {
+ id: string;
+ accountId?: string;
+ contactId?: string;
+ opportunityId?: string;
+ rep: string;
+ direction: 'inbound' | 'outbound';
+ startedAt: string;
+ endedAt?: string;
+ durationSeconds?: number;
+ disposition: string;
+ outcome?: string;
+ recordingConsent: boolean;
+ transcript?: string;
+ notes?: string;
+ followUpRequired: boolean;
+ createdAt: string;
+}
+
+export interface DialerQueue {
+ id: string;
+ name: string;
+ owner: string;
+ contactIds: string[];
+ status: 'active' | 'paused' | 'completed';
+ createdAt: string;
+}
+
+export interface Integration {
+ id: string;
+ organizationId: string;
+ provider: string;
+ status: IntegrationStatus;
+ connectedAccount?: string;
+ scopes: string[];
+ lastSyncAt?: string;
+ syncHealth: SyncHealth;
+ error?: string;
+ createdAt: string;
+ updatedAt: string;
+}
+
+export interface AuditLog {
+ id: string;
+ userId: string;
+ action: string;
+ entityType?: string;
+ entityId?: string;
+ metadata?: Record<string, unknown>;
+ createdAt: string;
+}
+
+// Refactored Outbound Sales Interaction Types (from TypeScript.md)
+export interface SalesInteractionBase {
+ interactionCount: number;
+ interactionNotes: string;
+ campaign?: string | null;
+ dateTime: string; // ISO 8601 date-time string
+ companyName: string;
+ contactName: string;
+ isOwner?: boolean | null;
+ painPoint?: string | null;
+ contactRole?: string | null;
+ industry?: string | null;
+ typeOfService?: string | null;
+ serviceCalls?: number | null;
+ headcount?: number | null;
+ location?: string | null;
+ internalCommunicationChannel?: string | null;
+ activelyHiring?: boolean | null;
+ hiringProcess?: string | null;
+ pointOfInterest?: string | null;
+ serviceProvider?: string | null;
+ system?: string | null;
+ verifiedBy?: string | null;
+ lastContact?: string | null; // ISO 8601 date-time string
+ stepsTaken?: string[] | null;
+ outcome: string;
+}
+
+export type ContactRequirement =
+ | { phone: string; email?: string | null }
+ | { email: string; phone?: string | null };
+
+export type SalesInteractionRecord = SalesInteractionBase & ContactRequirement;
+
+// User & Auth Types
+export interface User {
+ id: string;
+ email: string;
+ name: string;
+ role: 'rep' | 'manager' | 'admin' | 'client_operator';
+ organizationId: string;
+ organizationName: string;
+}
+
+export interface AuthState {
+ user: User | null;
+ isAuthenticated: boolean;
+ isDemoMode: boolean;
+ isLoading: boolean;
+}
+
+// Dashboard & UI Types
+export interface KPI {
+ label: string;
+ value: number;
+ target?: number;
+ variance?: number;
+ trend: 'up' | 'down' | 'flat';
+}
+
+export interface ModuleCard {
+ id: string;
+ name: string;
+ description: string;
+ actionLabel: string;
+ route: string;
+ count?: number;
+ status?: string;
+}
+
+// AI/LLM Request Types
+export interface SummarizeRequest {
+ transcript: string;
+ accountName?: string;
+ meetingDate?: string;
+ rep?: string;
+}
+
+export interface FollowUpRequest {
+ context: string;
+ recipientName?: string;
+ recipientCompany?: string;
+ senderName?: string;
+ tone: 'consultative' | 'executive' | 'warm';
+}
+
+export interface BriefRequest {
+ accountName: string;
+ notes?: string;
+ crmData?: string;
+}
+
+export interface RecapRequest {
+ metrics: {
+   callsCompleted: number;
+   meetingsBooked: number;
+   meetingsCompleted: number;
+   opportunitiesCreated: number;
+   pipelineCreated: number;
+ };
+ targets: {
+   callTarget: number;
+   meetingTarget: number;
+   pipelineTarget: number;
+ };
+}
+
+// Shared Enums & Union Types
+export type ExportFormat = 'markdown' | 'json' | 'csv' | 'pdf';
+export type CopyDestination = 'clipboard' | 'slack' | 'email';
+export type DataIntegrity = 'confirmed' | 'inferred' | 'unavailable';
+export type CallStatus = 'ready' | 'called' | 'voicemail' | 'no_answer' | 'busy' | 'do_not_call' | 'completed';
+export type IntegrationStatus = 'connected' | 'syncing' | 'degraded' | 'error' | 'disconnected';
+export type SyncHealth = 'healthy' | 'warning' | 'error';
+4. Runtime Validation Schemas (src/lib/schemas.ts)
+import { z } from 'zod';
+
+// Meeting Summary Schema (R.I.S.E. Framework)
+export const meetingSummarySchema = z.object({
+ bullets: z.array(z.string()).length(3),
+ rise: z.object({
+   rapport: z.string().nullable(),
+   identify: z.string().nullable(),
+   solidify: z.string().nullable(),
+   evaluate: z.string().nullable(),
+ }),
+ nextSteps: z.array(
+   z.object({
+     action: z.string(),
+     owner: z.string(),
+     dueDate: z.string().nullable(),
+   })
+ ),
+ objections: z.array(z.string()),
+ decisions: z.array(z.string()),
+ commitments: z.object({
+   customer: z.array(
+     z.object({
+       description: z.string(),
+       owner: z.string(),
+       dueDate: z.string().nullable(),
+       status: z.string(),
+     })
+   ),
+   rep: z.array(
+     z.object({
+       description: z.string(),
+       owner: z.string(),
+       dueDate: z.string().nullable(),
+       status: z.string(),
+     })
+   ),
+ }),
+});
+
+// Follow-Up Email Schema
+export const followUpEmailSchema = z.object({
+ subject: z.string().min(1),
+ body: z.string().min(1),
+});
+
+// Account Brief Schema
+export const accountBriefSchema = z.object({
+ companyOverview: z.object({
+   description: z.string().nullable(),
+   industry: z.string().nullable(),
+   companySize: z.string().nullable(),
+   context: z.string().nullable(),
+ }),
+ stakeholders: z.array(
+   z.object({
+     name: z.string(),
+     role: z.string().nullable(),
+     relationship: z.string().nullable(),
+     notes: z.string().nullable(),
+     integrity: z.enum(['confirmed', 'inferred', 'unavailable']),
+   })
+ ),
+ dealStage: z.object({
+   stage: z.string().nullable(),
+   value: z.number().nullable(),
+   closeDate: z.string().nullable(),
+   forecastCategory: z.string().nullable(),
+ }),
+ recentActivity: z.array(
+   z.object({
+     type: z.string(),
+     date: z.string(),
+     outcome: z.string().nullable(),
+   })
+ ),
+ openRisks: z.array(
+   z.object({
+     description: z.string(),
+     severity: z.enum(['low', 'medium', 'high']),
+     integrity: z.enum(['confirmed', 'inferred', 'unavailable']),
+   })
+ ),
+});
+
+// Leadership Recap Schema
+export const leadershipRecapSchema = z.object({
+ metrics: z.object({
+   callsCompleted: z.number(),
+   meetingsBooked: z.number(),
+   meetingsCompleted: z.number(),
+   opportunitiesCreated: z.number(),
+   pipelineCreated: z.number(),
+   targetAttainment: z.number(),
+ }),
+ narrative: z.string().max(500),
+});
+
+// Call Disposition Schema
+export const callDispositionSchema = z.object({
+ disposition: z.string(),
+ outcome: z.string().optional(),
+ notes: z.string().optional(),
+ followUpRequired: z.boolean(),
+ nextStep: z
+   .object({
+     action: z.string(),
+     owner: z.string(),
+     dueDate: z.string().nullable(),
+   })
+   .optional(),
+});
+
+// Integration Schema
+export const integrationSchema = z.object({
+ provider: z.string(),
+ status: z.enum(['connected', 'syncing', 'degraded', 'error', 'disconnected']),
+ connectedAccount: z.string().optional(),
+ scopes: z.array(z.string()),
+ lastSyncAt: z.string().optional(),
+ syncHealth: z.enum(['healthy', 'warning', 'error']),
+ error: z.string().optional(),
+});
+
+// Normalized Pipeline Data Schema (camelCase aligned with Opportunity interface)
+export const pipelineDataSchema = z.array(
+ z.object({
+   dealId: z.string(),
+   account: z.string(),
+   owner: z.string(),
+   stage: z.string(),
+   value: z.number(),
+   closeDate: z.string(),
+   forecastCategory: z.string(),
+   lastActivityDate: z.string(),
+   createdDate: z.string(),
+   movement: z.string().optional(),
+   risk: z.string().optional(),
+ })
+);
+
+// Sales Interaction Record Schema
+export const salesInteractionSchema = z
+ .object({
+   interactionCount: z.number().int().nonnegative(),
+   interactionNotes: z.string(),
+   campaign: z.string().nullable().optional(),
+   dateTime: z.string().datetime(),
+   companyName: z.string().min(1),
+   contactName: z.string().min(1),
+   isOwner: z.boolean().nullable().optional(),
+   painPoint: z.string().nullable().optional(),
+   contactRole: z.string().nullable().optional(),
+   industry: z.string().nullable().optional(),
+   typeOfService: z.string().nullable().optional(),
+   serviceCalls: z.number().nullable().optional(),
+   headcount: z.number().nullable().optional(),
+   location: z.string().nullable().optional(),
+   internalCommunicationChannel: z.string().nullable().optional(),
+   activelyHiring: z.boolean().nullable().optional(),
+   hiringProcess: z.string().nullable().optional(),
+   pointOfInterest: z.string().nullable().optional(),
+   serviceProvider: z.string().nullable().optional(),
+   system: z.string().nullable().optional(),
+   verifiedBy: z.string().nullable().optional(),
+   lastContact: z.string().datetime().nullable().optional(),
+   stepsTaken: z.array(z.string()).nullable().optional(),
+   outcome: z.string().min(1),
+   phone: z.string().nullable().optional(),
+   email: z.string().email().nullable().optional(),
+ })
+ .refine((data) => Boolean(data.phone || data.email), {
+   message: 'Either a valid phone number or email address is required.',
+ });
+
+// Export Request Schema
+export const exportRequestSchema = z.object({
+ format: z.enum(['markdown', 'json', 'csv', 'pdf']),
+ data: z.any(),
+ metadata: z
+   .object({
+     module: z.string(),
+     generatedAt: z.string(),
+     userId: z.string(),
+   })
+   .optional(),
+});
+
+// Audit Log Schema
+export const auditLogSchema = z.object({
+ userId: z.string(),
+ action: z.string(),
+ entityType: z.string().optional(),
+ entityId: z.string().optional(),
+ metadata: z.record(z.unknown()).optional(),
+});
+5. Global State Store (src/store/index.ts)
+import { create } from 'zustand';
+import {
+ Account,
+ Contact,
+ Opportunity,
+ Activity,
+ Meeting,
+ Call,
+ DialerQueue,
+ Integration,
+ AuthState,
+} from '@/types';
+import {
+ generateMockAccounts,
+ generateMockContacts,
+ generateMockOpportunities,
+ generateMockActivities,
+ generateMockMeetings,
+ generateMockCalls,
+ generateMockDialerQueues,
+ generateMockIntegrations,
+ DEMO_USER,
+} from '@/lib/mock-data';
+
+interface CRMStore {
+ // Auth state
+ auth: AuthState;
+
+ // Data entities
+ accounts: Account[];
+ contacts: Contact[];
+ opportunities: Opportunity[];
+ activities: Activity[];
+ meetings: Meeting[];
+ calls: Call[];
+ dialerQueues: DialerQueue[];
+ integrations: Integration[];
+
+ // UI state
+ activeModule: string;
+ isLoading: boolean;
+ error: string | null;
+
+ // Auth actions
+ setAuth: (auth: Partial<AuthState>) => void;
+ signInDemo: () => void;
+ signOut: () => void;
+ loadDemoData: () => void;
+ resetDemoData: () => void;
+ clearSession: () => void;
+
+ // Entity actions
+ addAccount: (account: Account) => void;
+ updateAccount: (id: string, updates: Partial<Account>) => void;
+ deleteAccount: (id: string) => void;
+
+ addContact: (contact: Contact) => void;
+ updateContact: (id: string, updates: Partial<Contact>) => void;
+ deleteContact: (id: string) => void;
+
+ addOpportunity: (opportunity: Opportunity) => void;
+ updateOpportunity: (id: string, updates: Partial<Opportunity>) => void;
+ deleteOpportunity: (id: string) => void;
+
+ addActivity: (activity: Activity) => void;
+
+ addMeeting: (meeting: Meeting) => void;
+ updateMeeting: (id: string, updates: Partial<Meeting>) => void;
+
+ addCall: (call: Call) => void;
+ updateCall: (id: string, updates: Partial<Call>) => void;
+
+ addDialerQueue: (queue: DialerQueue) => void;
+ updateDialerQueue: (id: string, updates: Partial<DialerQueue>) => void;
+
+ updateIntegration: (id: string, updates: Partial<Integration>) => void;
+
+ // UI actions
+ setActiveModule: (module: string) => void;
+ setLoading: (loading: boolean) => void;
+ setError: (error: string | null) => void;
+}
+
+export const useCRMStore = create<CRMStore>((set, get) => ({
+ // Initial state
+ auth: {
+   user: null,
+   isAuthenticated: false,
+   isDemoMode: false,
+   isLoading: false,
+ },
+
+ accounts: [],
+ contacts: [],
+ opportunities: [],
+ activities: [],
+ meetings: [],
+ calls: [],
+ dialerQueues: [],
+ integrations: [],
+
+ activeModule: 'dashboard',
+ isLoading: false,
+ error: null,
+
+ // Auth actions
+ setAuth: (authUpdates) =>
+   set((state) => ({
+     auth: { ...state.auth, ...authUpdates },
+   })),
+
+ signInDemo: () => {
+   set({
+     auth: {
+       user: DEMO_USER,
+       isAuthenticated: true,
+       isDemoMode: true,
+       isLoading: false,
+     },
+   });
+   get().loadDemoData();
+ },
+
+ signOut: () => {
+   set({
+     auth: {
+       user: null,
+       isAuthenticated: false,
+       isDemoMode: false,
+       isLoading: false,
+     },
+     accounts: [],
+     contacts: [],
+     opportunities: [],
+     activities: [],
+     meetings: [],
+     calls: [],
+     dialerQueues: [],
+     integrations: [],
+   });
+ },
+
+ loadDemoData: () => {
+   set({
+     accounts: generateMockAccounts(),
+     contacts: generateMockContacts(),
+     opportunities: generateMockOpportunities(),
+     activities: generateMockActivities(),
+     meetings: generateMockMeetings(),
+     calls: generateMockCalls(),
+     dialerQueues: generateMockDialerQueues(),
+     integrations: generateMockIntegrations(),
+   });
+ },
+
+ resetDemoData: () => {
+   if (get().auth.isDemoMode) {
+     get().loadDemoData();
+   }
+ },
+
+ clearSession: () => {
+   get().signOut();
+ },
+
+ // Account actions
+ addAccount: (account) =>
+   set((state) => ({
+     accounts: [...state.accounts, account],
+   })),
+
+ updateAccount: (id, updates) =>
+   set((state) => ({
+     accounts: state.accounts.map((acc) =>
+       acc.id === id ? { ...acc, ...updates, updatedAt: new Date().toISOString() } : acc
+     ),
+   })),
+
+ deleteAccount: (id) =>
+   set((state) => ({
+     accounts: state.accounts.filter((acc) => acc.id !== id),
+   })),
+
+ // Contact actions
+ addContact: (contact) =>
+   set((state) => ({
+     contacts: [...state.contacts, contact],
+   })),
+
+ updateContact: (id, updates) =>
+   set((state) => ({
+     contacts: state.contacts.map((con) =>
+       con.id === id ? { ...con, ...updates, updatedAt: new Date().toISOString() } : con
+     ),
+   })),
+
+ deleteContact: (id) =>
+   set((state) => ({
+     contacts: state.contacts.filter((con) => con.id !== id),
+   })),
+
+ // Opportunity actions
+ addOpportunity: (opportunity) =>
+   set((state) => ({
+     opportunities: [...state.opportunities, opportunity],
+   })),
+
+ updateOpportunity: (id, updates) =>
+   set((state) => ({
+     opportunities: state.opportunities.map((opp) =>
+       opp.id === id ? { ...opp, ...updates, updatedAt: new Date().toISOString() } : opp
+     ),
+   })),
+
+ deleteOpportunity: (id) =>
+   set((state) => ({
+     opportunities: state.opportunities.filter((opp) => opp.id !== id),
+   })),
+
+ // Activity actions
+ addActivity: (activity) =>
+   set((state) => ({
+     activities: [...state.activities, activity],
+   })),
+
+ // Meeting actions
+ addMeeting: (meeting) =>
+   set((state) => ({
+     meetings: [...state.meetings, meeting],
+   })),
+
+ updateMeeting: (id, updates) =>
+   set((state) => ({
+     meetings: state.meetings.map((mtg) =>
+       mtg.id === id ? { ...mtg, ...updates } : mtg
+     ),
+   })),
+
+ // Call actions
+ addCall: (call) =>
+   set((state) => ({
+     calls: [...state.calls, call],
+   })),
+
+ updateCall: (id, updates) =>
+   set((state) => ({
+     calls: state.calls.map((c) =>
+       c.id === id ? { ...c, ...updates } : c
+     ),
+   })),
+
+ // Dialer queue actions
+ addDialerQueue: (queue) =>
+   set((state) => ({
+     dialerQueues: [...state.dialerQueues, queue],
+   })),
+
+ updateDialerQueue: (id, updates) =>
+   set((state) => ({
+     dialerQueues: state.dialerQueues.map((q) =>
+       q.id === id ? { ...q, ...updates } : q
+     ),
+   })),
+
+ // Integration actions
+ updateIntegration: (id, updates) =>
+   set((state) => ({
+     integrations: state.integrations.map((int) =>
+       int.id === id ? { ...int, ...updates, updatedAt: new Date().toISOString() } : int
+     ),
+   })),
+
+ // UI actions
+ setActiveModule: (module) => set({ activeModule: module }),
+ setLoading: (loading) => set({ isLoading: loading }),
+ setError: (error) => set({ error }),
+}));
+6. Utility Functions (src/lib/utils.ts)
+import { type ClassValue, clsx } from 'clsx';
+import { twMerge } from 'tailwind-merge';
+
+export function cn(...inputs: ClassValue[]) {
+ return twMerge(clsx(inputs));
+}
+
+export function formatCurrency(value: number): string {
+ return new Intl.NumberFormat('en-US', {
+   style: 'currency',
+   currency: 'USD',
+   minimumFractionDigits: 0,
+   maximumFractionDigits: 0,
+ }).format(value);
+}
+
+export function formatDate(date: Date | string): string {
+ const d = typeof date === 'string' ? new Date(date) : date;
+ return new Intl.DateTimeFormat('en-US', {
+   year: 'numeric',
+   month: 'short',
+   day: 'numeric',
+ }).format(d);
+}
+
+export function formatDateTime(date: Date | string): string {
+ const d = typeof date === 'string' ? new Date(date) : date;
+ return new Intl.DateTimeFormat('en-US', {
+   year: 'numeric',
+   month: 'short',
+   day: 'numeric',
+   hour: '2-digit',
+   minute: '2-digit',
+ }).format(d);
+}
+
+export function calculateVariance(current: number, target: number): number {
+ if (target === 0) return 0;
+ return ((current - target) / target) * 100;
+}
+
+export function truncateText(text: string, maxLength: number): string {
+ if (text.length <= maxLength) return text;
+ return text.slice(0, maxLength) + '...';
+}
+
+export function generateId(): string {
+ if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+   return crypto.randomUUID();
+ }
+ return (
+   Math.random().toString(36).substring(2, 15) +
+   Math.random().toString(36).substring(2, 15)
+ );
+}
+7. CSS & Design System Tokens (src/index.css)
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+ :root {
+   --background: 0 0% 100%;
+   --foreground: 222.2 84% 4.9%;
+   --card: 0 0% 100%;
+   --card-foreground: 222.2 84% 4.9%;
+   --popover: 0 0% 100%;
+   --popover-foreground: 222.2 84% 4.9%;
+   --primary: 221.2 83.2% 53.3%;
+   --primary-foreground: 210 40% 98%;
+   --secondary: 210 40% 96.1%;
+   --secondary-foreground: 222.2 47.4% 11.2%;
+   --muted: 210 40% 96.1%;
+   --muted-foreground: 215.4 16.3% 46.9%;
+   --accent: 210 40% 96.1%;
+   --accent-foreground: 222.2 47.4% 11.2%;
+   --destructive: 0 84.2% 60.2%;
+   --destructive-foreground: 210 40% 98%;
+   --border: 214.3 31.8% 91.4%;
+   --input: 214.3 31.8% 91.4%;
+   --ring: 221.2 83.2% 53.3%;
+   --radius: 0.5rem;
+ }
+
+ .dark {
+   --background: 222.2 84% 4.9%;
+   --foreground: 210 40% 98%;
+   --card: 222.2 84% 4.9%;
+   --card-foreground: 210 40% 98%;
+   --popover: 222.2 84% 4.9%;
+   --popover-foreground: 210 40% 98%;
+   --primary: 217.2 91.2% 59.8%;
+   --primary-foreground: 222.2 47.4% 11.2%;
+   --secondary: 217.2 32.6% 17.5%;
+   --secondary-foreground: 210 40% 98%;
+   --muted: 217.2 32.6% 17.5%;
+   --muted-foreground: 215 20.2% 65.1%;
+   --accent: 217.2 32.6% 17.5%;
+   --accent-foreground: 210 40% 98%;
+   --destructive: 0 62.8% 30.6%;
+   --destructive-foreground: 210 40% 98%;
+   --border: 217.2 32.6% 17.5%;
+   --input: 217.2 32.6% 17.5%;
+   --ring: 224.3 76.3% 48%;
+ }
+}
+
+@layer base {
+ * {
+   @apply border-border;
+ }
+ body {
+   @apply bg-background text-foreground;
+ }
+}
+
+/* Custom scrollbar */
+::-webkit-scrollbar {
+ width: 8px;
+ height: 8px;
+}
+
+::-webkit-scrollbar-track {
+ background: hsl(var(--muted));
+}
+
+::-webkit-scrollbar-thumb {
+ background: hsl(var(--muted-foreground) / 0.3);
+ border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+ background: hsl(var(--muted-foreground) / 0.5);
+}
+
+/* Focus visible styles */
+*:focus-visible {
+ outline: 2px solid hsl(var(--ring));
+ outline-offset: 2px;
+}
+
+/* Print styles */
+@media print {
+ nav,
+ button,
+ .no-print {
+   display: none !important;
+ }
+
+ body {
+   background: white !important;
+   color: black !important;
+ }
+
+ .print-break-inside-avoid {
+   break-inside: avoid;
+ }
+}
